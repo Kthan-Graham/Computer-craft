@@ -547,6 +547,9 @@ end
 
 log("Fleet manager online.")
 
+redrawTerminal()
+redrawMonitor()
+
 local timerID = os.startTimer(1)
 
 while true do
