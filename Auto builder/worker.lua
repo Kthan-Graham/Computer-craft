@@ -299,6 +299,17 @@ end
 -- CENTRAL SUPPLY STATION
 --------------------------------------------------
 
+-- The safe transit altitude must clear the structure, the dock,
+-- and the depo, whichever is tallest, so travel never dips below
+-- any of them.
+local function safeAltitude(task)
+    local structureTop = task.cy + (task.radiusY or task.radiusZ)
+    local dockTop = task.dockY or structureTop
+    local depoTop = task.depoY or structureTop
+
+    return math.max(structureTop, dockTop, depoTop) + 4
+end
+
 local function visitDepo(task)
 
     local hasMined = false
@@ -312,7 +323,7 @@ local function visitDepo(task)
 
     if not hasMined then return end
 
-    local safeY = task.cy + (task.radiusY or task.radiusZ) + 4
+    local safeY = safeAltitude(task)
 
     print("Depositing mined blocks...")
 
@@ -332,7 +343,7 @@ end
 
 local function restockAtDock(task)
 
-    local safeY = task.cy + (task.radiusY or task.radiusZ) + 4
+    local safeY = safeAltitude(task)
 
     print("Returning for supplies...")
 
@@ -459,7 +470,7 @@ local function buildRow(task)
         targetY = task.cy + task.layer - (task.radiusY or 0)
     end
 
-    local safeY = task.cy + (task.radiusY or task.radiusZ) + 4
+    local safeY = safeAltitude(task)
 
     print("")
     print("Layer: " .. task.layer)
