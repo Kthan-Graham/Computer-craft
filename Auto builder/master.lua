@@ -152,66 +152,8 @@ local function monitorFacing(label)
 end
 
 --------------------------------------------------
--- SETUP WIZARD (runs once, via the monitor)
---------------------------------------------------
-
-local function runSetupWizard()
-    local state = { completed = {}, mineCompleted = {} }
-
-    state.shapeType = monitorChoice("What shape?", { "Circle", "Sphere", "Oval", "Oval Sphere" })
-
-    state.cx = monitorAsk("Center X", 0)
-    state.cy = monitorAsk("Center Y", 64)
-    state.cz = monitorAsk("Center Z", 0)
-
-    if state.shapeType == "Circle" then
-        local r = monitorAsk("Radius", 10)
-        state.radiusX, state.radiusZ = r, r
-
-    elseif state.shapeType == "Sphere" then
-        local r = monitorAsk("Radius", 10)
-        state.radiusX, state.radiusY, state.radiusZ = r, r, r
-
-    elseif state.shapeType == "Oval" then
-        state.radiusX = monitorAsk("Width Radius X", 15)
-        state.radiusZ = monitorAsk("Depth Radius Z", 10)
-
-    elseif state.shapeType == "Oval Sphere" then
-        state.radiusX = monitorAsk("Width Radius X", 15)
-        state.radiusZ = monitorAsk("Depth Radius Z", 10)
-        local bottomY = monitorAsk("Bottom Y", 50)
-        local topY = monitorAsk("Top Y", 78)
-        state.cy = (bottomY + topY) / 2
-        state.radiusY = (topY - bottomY) / 2
-    end
-
-    state.dockX = monitorAsk("Dock X", 0)
-    state.dockY = monitorAsk("Dock Y", 64)
-    state.dockZ = monitorAsk("Dock Z", 0)
-    state.dockFacing = monitorFacing("Dock Facing")
-
-    state.depoX = monitorAsk("Depo X", 0)
-    state.depoY = monitorAsk("Depo Y", 64)
-    state.depoZ = monitorAsk("Depo Z", 0)
-    state.depoFacing = monitorFacing("Depo Facing")
-
-    state.reproX = monitorAsk("Repro X", 0)
-    state.reproY = monitorAsk("Repro Y", 64)
-    state.reproZ = monitorAsk("Repro Z", 0)
-    state.reproFacing = monitorFacing("Repro Facing")
-
-    state.quarryX1 = monitorAsk("Quarry Corner 1 X", 0)
-    state.quarryY1 = monitorAsk("Quarry Corner 1 Y", 60)
-    state.quarryZ1 = monitorAsk("Quarry Corner 1 Z", 0)
-    state.quarryX2 = monitorAsk("Quarry Corner 2 X", 20)
-    state.quarryY2 = monitorAsk("Quarry Corner 2 Y", 10)
-    state.quarryZ2 = monitorAsk("Quarry Corner 2 Z", 20)
-
-    return state
-end
-
---------------------------------------------------
--- LOAD STATE
+-- LOAD STATE (boots straight to the dashboard; every
+-- section can be configured later from the monitor)
 --------------------------------------------------
 
 local state
@@ -221,7 +163,16 @@ if fs.exists(STATE_FILE) then
     state = textutils.unserialize(f.readAll())
     f.close()
 else
-    state = runSetupWizard()
+    state = {
+        shapeType = "Sphere",
+        cx = 0, cy = 64, cz = 0,
+        radiusX = 10, radiusY = 10, radiusZ = 10,
+        dockX = 0, dockY = 64, dockZ = 0, dockFacing = 0,
+        depoX = 0, depoY = 64, depoZ = 0, depoFacing = 0,
+        reproX = 0, reproY = 64, reproZ = 0, reproFacing = 0,
+        quarryX1 = 0, quarryY1 = 60, quarryZ1 = 0,
+        quarryX2 = 20, quarryY2 = 10, quarryZ2 = 20
+    }
 end
 
 state.completed = state.completed or {}
@@ -252,18 +203,25 @@ end
 
 local buildMinLayer, buildMaxLayer
 local buildMinRow, buildMaxRow
+local buildCurrentLayer
 
-if state.shapeType == "Circle" or state.shapeType == "Oval" then
-    buildMinLayer = 0
-    buildMaxLayer = 0
-    buildMinRow = -state.radiusZ
-    buildMaxRow = state.radiusZ
-else
-    buildMinLayer = 0
-    buildMaxLayer = math.ceil(state.radiusY * 2)
-    buildMinRow = -state.radiusZ
-    buildMaxRow = state.radiusZ
+local function recomputeBuildExtents()
+    if state.shapeType == "Circle" or state.shapeType == "Oval" then
+        buildMinLayer = 0
+        buildMaxLayer = 0
+        buildMinRow = -state.radiusZ
+        buildMaxRow = state.radiusZ
+    else
+        buildMinLayer = 0
+        buildMaxLayer = math.ceil(state.radiusY * 2)
+        buildMinRow = -state.radiusZ
+        buildMaxRow = state.radiusZ
+    end
+
+    buildCurrentLayer = buildMinLayer
 end
+
+recomputeBuildExtents()
 
 local function buildTaskKey(layer, row)
     return layer .. ":" .. row
@@ -272,8 +230,6 @@ end
 local function buildIsDone(layer, row)
     return state.completed[buildTaskKey(layer, row)] == true
 end
-
-local buildCurrentLayer = buildMinLayer
 
 local function advanceBuildLayer()
     while buildCurrentLayer <= buildMaxLayer do
@@ -330,9 +286,15 @@ rebuildBuildQueue()
 -- MINE QUEUE (one column per X,Z in the quarry)
 --------------------------------------------------
 
-local mineMinX, mineMaxX = math.min(state.quarryX1, state.quarryX2), math.max(state.quarryX1, state.quarryX2)
-local mineMinZ, mineMaxZ = math.min(state.quarryZ1, state.quarryZ2), math.max(state.quarryZ1, state.quarryZ2)
-local mineTopY, mineBottomY = math.max(state.quarryY1, state.quarryY2), math.min(state.quarryY1, state.quarryY2)
+local mineMinX, mineMaxX, mineMinZ, mineMaxZ, mineTopY, mineBottomY
+
+local function recomputeMineExtents()
+    mineMinX, mineMaxX = math.min(state.quarryX1, state.quarryX2), math.max(state.quarryX1, state.quarryX2)
+    mineMinZ, mineMaxZ = math.min(state.quarryZ1, state.quarryZ2), math.max(state.quarryZ1, state.quarryZ2)
+    mineTopY, mineBottomY = math.max(state.quarryY1, state.quarryY2), math.min(state.quarryY1, state.quarryY2)
+end
+
+recomputeMineExtents()
 
 local function mineKey(x, z)
     return x .. ":" .. z
@@ -376,6 +338,81 @@ end
 
 rebuildMineQueue()
 save()
+
+--------------------------------------------------
+-- ON-DEMAND CONFIGURATION (tap buttons on the dashboard)
+--------------------------------------------------
+
+local function configureBuildWizard()
+    state.shapeType = monitorChoice("What shape?", { "Circle", "Sphere", "Oval", "Oval Sphere" })
+
+    state.cx = monitorAsk("Center X", state.cx)
+    state.cy = monitorAsk("Center Y", state.cy)
+    state.cz = monitorAsk("Center Z", state.cz)
+
+    if state.shapeType == "Circle" then
+        local r = monitorAsk("Radius", state.radiusX or 10)
+        state.radiusX, state.radiusZ = r, r
+        state.radiusY = nil
+
+    elseif state.shapeType == "Sphere" then
+        local r = monitorAsk("Radius", state.radiusX or 10)
+        state.radiusX, state.radiusY, state.radiusZ = r, r, r
+
+    elseif state.shapeType == "Oval" then
+        state.radiusX = monitorAsk("Width Radius X", state.radiusX or 15)
+        state.radiusZ = monitorAsk("Depth Radius Z", state.radiusZ or 10)
+        state.radiusY = nil
+
+    elseif state.shapeType == "Oval Sphere" then
+        state.radiusX = monitorAsk("Width Radius X", state.radiusX or 15)
+        state.radiusZ = monitorAsk("Depth Radius Z", state.radiusZ or 10)
+        local bottomY = monitorAsk("Bottom Y", 50)
+        local topY = monitorAsk("Top Y", 78)
+        state.cy = (bottomY + topY) / 2
+        state.radiusY = (topY - bottomY) / 2
+    end
+
+    -- A new shape/size invalidates old build progress.
+    state.completed = {}
+    recomputeBuildExtents()
+    rebuildBuildQueue()
+    save()
+end
+
+local function configureMineWizard()
+    state.quarryX1 = monitorAsk("Quarry Corner 1 X", state.quarryX1)
+    state.quarryY1 = monitorAsk("Quarry Corner 1 Y", state.quarryY1)
+    state.quarryZ1 = monitorAsk("Quarry Corner 1 Z", state.quarryZ1)
+    state.quarryX2 = monitorAsk("Quarry Corner 2 X", state.quarryX2)
+    state.quarryY2 = monitorAsk("Quarry Corner 2 Y", state.quarryY2)
+    state.quarryZ2 = monitorAsk("Quarry Corner 2 Z", state.quarryZ2)
+
+    -- A new quarry area invalidates old mine progress.
+    state.mineCompleted = {}
+    recomputeMineExtents()
+    rebuildMineQueue()
+    save()
+end
+
+local function configureStationsWizard()
+    state.dockX = monitorAsk("Dock X", state.dockX)
+    state.dockY = monitorAsk("Dock Y", state.dockY)
+    state.dockZ = monitorAsk("Dock Z", state.dockZ)
+    state.dockFacing = monitorFacing("Dock Facing")
+
+    state.depoX = monitorAsk("Depo X", state.depoX)
+    state.depoY = monitorAsk("Depo Y", state.depoY)
+    state.depoZ = monitorAsk("Depo Z", state.depoZ)
+    state.depoFacing = monitorFacing("Depo Facing")
+
+    state.reproX = monitorAsk("Repro X", state.reproX)
+    state.reproY = monitorAsk("Repro Y", state.reproY)
+    state.reproZ = monitorAsk("Repro Z", state.reproZ)
+    state.reproFacing = monitorFacing("Repro Facing")
+
+    save()
+end
 
 --------------------------------------------------
 -- DRONE REGISTRY
@@ -434,12 +471,16 @@ local function redrawMonitor()
     monitor.setCursorPos(1, 2)
     monitor.write("Build pending:" .. #buildPending .. " Mine pending:" .. #minePending)
 
+    drawButton(1, 3, "[Config Build]", { type = "CONFIG_BUILD" })
+    drawButton(16, 3, "[Config Mine]", { type = "CONFIG_MINE" })
+    drawButton(30, 3, "[Config Stations]", { type = "CONFIG_STATIONS" })
+
     local ids = {}
     for id in pairs(drones) do table.insert(ids, id) end
     table.sort(ids)
 
     local rowsPerDrone = 4
-    local usableRows = h - 4
+    local usableRows = h - 5
     local perPage = math.max(1, math.floor(usableRows / rowsPerDrone))
     local totalPages = math.max(1, math.ceil(#ids / perPage))
 
@@ -449,7 +490,7 @@ local function redrawMonitor()
     local startIdx = (monitorPage - 1) * perPage + 1
     local endIdx = math.min(startIdx + perPage - 1, #ids)
 
-    local row = 4
+    local row = 5
 
     for i = startIdx, endIdx do
         local id = ids[i]
@@ -489,6 +530,18 @@ local function handleTouch(mx, my)
 
             elseif btn.action.type == "PAGE" then
                 monitorPage = monitorPage + btn.action.delta
+
+            elseif btn.action.type == "CONFIG_BUILD" then
+                configureBuildWizard()
+                log("Build configuration updated")
+
+            elseif btn.action.type == "CONFIG_MINE" then
+                configureMineWizard()
+                log("Mine quarry configuration updated")
+
+            elseif btn.action.type == "CONFIG_STATIONS" then
+                configureStationsWizard()
+                log("Dock/Depo/Repro stations updated")
             end
 
             redrawMonitor()
