@@ -63,9 +63,28 @@ if not turtle.forward() then
     error("Clear the block ahead for calibration.")
 end
 
-local ax, ay, az = gps.locate(5, false)
+-- GPS trilateration can lag a moment behind the turtle's actual
+-- move, so retry a few times before giving up.
+local ax, ay, az
+local moved = false
+
+for attempt = 1, 6 do
+    sleep(0.5)
+    ax, ay, az = gps.locate(5, false)
+
+    if ax then
+        local checkDx = math.floor(ax + 0.5) - math.floor(bx + 0.5)
+        local checkDz = math.floor(az + 0.5) - math.floor(bz + 0.5)
+
+        if checkDx ~= 0 or checkDz ~= 0 then
+            moved = true
+            break
+        end
+    end
+end
 
 if not ax then error("GPS calibration failed!") end
+if not moved then error("Cannot determine direction! GPS did not detect movement.") end
 
 if not turtle.back() then error("Cannot return after calibration!") end
 
