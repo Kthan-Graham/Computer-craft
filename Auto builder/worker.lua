@@ -130,6 +130,29 @@ local function selectMinedSlot()
 end
 
 --------------------------------------------------
+-- DIGGABLE BLOCK WHITELIST
+--------------------------------------------------
+-- Only these blocks may be dug through. Anything else (including
+-- other turtles, chests, and player builds) safely blocks movement
+-- instead of being destroyed.
+
+local MINEABLE_EXACT = {
+    ["minecraft:stone"] = true,
+    ["minecraft:cobblestone"] = true,
+    ["minecraft:dirt"] = true,
+    ["minecraft:grass_block"] = true,
+    ["minecraft:deepslate"] = true,
+    ["minecraft:ancient_debris"] = true
+}
+
+local function isMineable(name)
+    if not name then return false end
+    if MINEABLE_EXACT[name] then return true end
+    if name:find("_ore") then return true end
+    return false
+end
+
+--------------------------------------------------
 -- NAVIGATION
 --------------------------------------------------
 
@@ -159,7 +182,14 @@ end
 
 local function forward()
     while turtle.detect() do
+        local ok, data = turtle.inspect()
+
+        if not (ok and isMineable(data.name)) then
+            break
+        end
+
         selectMinedSlot()
+
         if not turtle.dig() then break end
     end
 
@@ -191,7 +221,14 @@ end
 local function moveY(target)
     while y < target do
         while turtle.detectUp() do
+            local ok, data = turtle.inspectUp()
+
+            if not (ok and isMineable(data.name)) then
+                break
+            end
+
             selectMinedSlot()
+
             if not turtle.digUp() then break end
         end
 
@@ -202,7 +239,14 @@ local function moveY(target)
 
     while y > target do
         while turtle.detectDown() do
+            local ok, data = turtle.inspectDown()
+
+            if not (ok and isMineable(data.name)) then
+                break
+            end
+
             selectMinedSlot()
+
             if not turtle.digDown() then break end
         end
 
