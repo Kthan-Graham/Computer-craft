@@ -81,8 +81,8 @@ print("")
 print("SUPPLY STATION")
 
 state.dockX = ask("Dock X", 0)
-state.dockZ = ask("Dock Z", 0)
 state.dockY = ask("Dock Y", 64)
+state.dockZ = ask("Dock Z", 0)
 state.dockFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
 
 local function save()
