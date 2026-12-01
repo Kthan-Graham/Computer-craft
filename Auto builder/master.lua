@@ -165,6 +165,7 @@ local function status()
     print("       SPHERE FLEET MASTER")
     print("================================")
 
+    print("Master ID: " .. os.getComputerID())
     print("Shape: " .. state.shapeType)
     print("Center: " .. state.cx .. ", " .. state.cy .. ", " .. state.cz)
     print("Current layer: " .. currentLayer)
