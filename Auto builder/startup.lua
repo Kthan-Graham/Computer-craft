@@ -5,7 +5,6 @@
 -- (master). Save this file as "startup.lua" on every fleet computer.
 
 local BASE_URL = "https://raw.githubusercontent.com/Kthan-Graham/Computer-craft/main/Auto%20builder/"
-local STATE_FILE = "sphere_fleet_state"
 
 local function download(filename)
     write("Downloading " .. filename .. "... ")
@@ -44,18 +43,11 @@ if turtle then
     shell.run("worker.lua")
 else
     print("Detected: Master (computer)")
-    download("config.lua")
     download("master.lua")
 
     print("")
+    print("Launching master.lua...")
+    sleep(1)
 
-    if fs.exists(STATE_FILE) then
-        print("Existing fleet config found. Launching master.lua...")
-        sleep(1)
-        shell.run("master.lua")
-    else
-        print("No configuration found. Launching setup...")
-        sleep(1)
-        shell.run("config.lua")
-    end
+    shell.run("master.lua")
 end

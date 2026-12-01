@@ -1,7 +1,8 @@
 -- master.lua
 -- FLEET MANAGER MASTER
 -- Centralized config, build/mine work queues, drone registry,
--- and an interactive touchscreen monitor dashboard.
+-- and an interactive touchscreen monitor dashboard. All setup is
+-- done on the monitor - no keyboard input required.
 
 local PROTOCOL = "fleet_v2"
 local STATE_FILE = "sphere_fleet_state"
@@ -24,22 +25,210 @@ if not modem then error("Wireless modem not found!") end
 rednet.open(modem)
 
 --------------------------------------------------
+-- MONITOR
+--------------------------------------------------
+
+local monitor
+
+for _, side in ipairs(peripheral.getNames()) do
+    if peripheral.getType(side) == "monitor" then
+        monitor = peripheral.wrap(side)
+        break
+    end
+end
+
+if monitor then
+    monitor.setTextScale(0.5)
+end
+
+--------------------------------------------------
+-- MONITOR INPUT HELPERS (used for setup and config)
+--------------------------------------------------
+
+local function monitorAsk(label, default)
+    if not monitor then error("Advanced Monitor required for setup!") end
+
+    local value = tostring(default)
+
+    local keys = {
+        { "7", "8", "9" },
+        { "4", "5", "6" },
+        { "1", "2", "3" },
+        { "-", "0", "<" }
+    }
+
+    while true do
+        monitor.clear()
+        monitor.setCursorPos(1, 1)
+        monitor.write(label)
+        monitor.setCursorPos(1, 2)
+        monitor.write("Value: " .. value)
+
+        local localButtons = {}
+        local startY = 4
+
+        for r, row in ipairs(keys) do
+            for c, key in ipairs(row) do
+                local bx = (c - 1) * 4 + 1
+                local by = startY + r - 1
+
+                monitor.setCursorPos(bx, by)
+                monitor.write("[" .. key .. "]")
+
+                table.insert(localButtons, { x1 = bx, x2 = bx + 2, y = by, key = key })
+            end
+        end
+
+        local okY = startY + #keys + 1
+        monitor.setCursorPos(1, okY)
+        monitor.write("[OK]")
+        table.insert(localButtons, { x1 = 1, x2 = 4, y = okY, key = "OK" })
+
+        local _, _, mx, my = os.pullEvent("monitor_touch")
+        local pressed = nil
+
+        for _, b in ipairs(localButtons) do
+            if my == b.y and mx >= b.x1 and mx <= b.x2 then
+                pressed = b.key
+                break
+            end
+        end
+
+        if pressed == "OK" then
+            local n = tonumber(value)
+            if n then return math.floor(n) end
+        elseif pressed == "<" then
+            value = value:sub(1, -2)
+            if value == "" or value == "-" then value = "0" end
+        elseif pressed == "-" then
+            if value:sub(1, 1) == "-" then
+                value = value:sub(2)
+            else
+                value = "-" .. value
+            end
+        elseif pressed then
+            if value == "0" then value = pressed
+            else value = value .. pressed end
+        end
+    end
+end
+
+local function monitorChoice(label, options)
+    if not monitor then error("Advanced Monitor required for setup!") end
+
+    monitor.clear()
+    monitor.setCursorPos(1, 1)
+    monitor.write(label)
+
+    local localButtons = {}
+
+    for i, opt in ipairs(options) do
+        local by = 2 + i
+        monitor.setCursorPos(1, by)
+        monitor.write("[" .. opt .. "]")
+        table.insert(localButtons, { x1 = 1, x2 = #opt + 2, y = by, value = opt })
+    end
+
+    while true do
+        local _, _, mx, my = os.pullEvent("monitor_touch")
+
+        for _, b in ipairs(localButtons) do
+            if my == b.y and mx >= b.x1 and mx <= b.x2 then
+                return b.value
+            end
+        end
+    end
+end
+
+local function monitorFacing(label)
+    local names = { "East (0)", "South (1)", "West (2)", "North (3)" }
+    local choice = monitorChoice(label, names)
+
+    for i, name in ipairs(names) do
+        if name == choice then return i - 1 end
+    end
+
+    return 0
+end
+
+--------------------------------------------------
+-- SETUP WIZARD (runs once, via the monitor)
+--------------------------------------------------
+
+local function runSetupWizard()
+    local state = { completed = {}, mineCompleted = {} }
+
+    state.shapeType = monitorChoice("What shape?", { "Circle", "Sphere", "Oval", "Oval Sphere" })
+
+    state.cx = monitorAsk("Center X", 0)
+    state.cy = monitorAsk("Center Y", 64)
+    state.cz = monitorAsk("Center Z", 0)
+
+    if state.shapeType == "Circle" then
+        local r = monitorAsk("Radius", 10)
+        state.radiusX, state.radiusZ = r, r
+
+    elseif state.shapeType == "Sphere" then
+        local r = monitorAsk("Radius", 10)
+        state.radiusX, state.radiusY, state.radiusZ = r, r, r
+
+    elseif state.shapeType == "Oval" then
+        state.radiusX = monitorAsk("Width Radius X", 15)
+        state.radiusZ = monitorAsk("Depth Radius Z", 10)
+
+    elseif state.shapeType == "Oval Sphere" then
+        state.radiusX = monitorAsk("Width Radius X", 15)
+        state.radiusZ = monitorAsk("Depth Radius Z", 10)
+        local bottomY = monitorAsk("Bottom Y", 50)
+        local topY = monitorAsk("Top Y", 78)
+        state.cy = (bottomY + topY) / 2
+        state.radiusY = (topY - bottomY) / 2
+    end
+
+    state.dockX = monitorAsk("Dock X", 0)
+    state.dockY = monitorAsk("Dock Y", 64)
+    state.dockZ = monitorAsk("Dock Z", 0)
+    state.dockFacing = monitorFacing("Dock Facing")
+
+    state.depoX = monitorAsk("Depo X", 0)
+    state.depoY = monitorAsk("Depo Y", 64)
+    state.depoZ = monitorAsk("Depo Z", 0)
+    state.depoFacing = monitorFacing("Depo Facing")
+
+    state.reproX = monitorAsk("Repro X", 0)
+    state.reproY = monitorAsk("Repro Y", 64)
+    state.reproZ = monitorAsk("Repro Z", 0)
+    state.reproFacing = monitorFacing("Repro Facing")
+
+    state.quarryX1 = monitorAsk("Quarry Corner 1 X", 0)
+    state.quarryY1 = monitorAsk("Quarry Corner 1 Y", 60)
+    state.quarryZ1 = monitorAsk("Quarry Corner 1 Z", 0)
+    state.quarryX2 = monitorAsk("Quarry Corner 2 X", 20)
+    state.quarryY2 = monitorAsk("Quarry Corner 2 Y", 10)
+    state.quarryZ2 = monitorAsk("Quarry Corner 2 Z", 20)
+
+    return state
+end
+
+--------------------------------------------------
 -- LOAD STATE
 --------------------------------------------------
 
-if not fs.exists(STATE_FILE) then
-    error("No configuration found! Run config.lua first.")
-end
+local state
 
-local f = fs.open(STATE_FILE, "r")
-local state = textutils.unserialize(f.readAll())
-f.close()
+if fs.exists(STATE_FILE) then
+    local f = fs.open(STATE_FILE, "r")
+    state = textutils.unserialize(f.readAll())
+    f.close()
+else
+    state = runSetupWizard()
+end
 
 state.completed = state.completed or {}
 state.mineCompleted = state.mineCompleted or {}
 
 -- Fill in defaults for fields added after this state file was created,
--- so older saves don't crash; rerun config.lua to set them properly.
+-- so older saves don't crash.
 state.quarryX1 = state.quarryX1 or state.cx
 state.quarryY1 = state.quarryY1 or state.cy
 state.quarryZ1 = state.quarryZ1 or state.cz
@@ -222,19 +411,6 @@ end
 --------------------------------------------------
 -- MONITOR DASHBOARD
 --------------------------------------------------
-
-local monitor
-
-for _, side in ipairs(peripheral.getNames()) do
-    if peripheral.getType(side) == "monitor" then
-        monitor = peripheral.wrap(side)
-        break
-    end
-end
-
-if monitor then
-    monitor.setTextScale(0.5)
-end
 
 local buttons = {}
 local monitorPage = 1
