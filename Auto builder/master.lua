@@ -168,6 +168,7 @@ local function status()
     print("Master ID: " .. os.getComputerID())
     print("Shape: " .. state.shapeType)
     print("Center: " .. state.cx .. ", " .. state.cy .. ", " .. state.cz)
+    print("Dock: " .. state.dockX .. ", " .. state.dockY .. ", " .. state.dockZ)
     print("Current layer: " .. currentLayer)
     print("")
     print("Completed rows: " .. complete .. "/" .. total)
@@ -225,7 +226,11 @@ while currentLayer <= maxLayer do
                     cz = state.cz,
                     radiusX = state.radiusX,
                     radiusY = state.radiusY,
-                    radiusZ = state.radiusZ
+                    radiusZ = state.radiusZ,
+                    dockX = state.dockX,
+                    dockZ = state.dockZ,
+                    dockY = state.dockY,
+                    dockFacing = state.dockFacing
                 }, PROTOCOL)
 
             else

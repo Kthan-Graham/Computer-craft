@@ -41,14 +41,6 @@ print("")
 
 MASTER_ID = ask("Master computer ID", 0)
 
-print("")
-print("SUPPLY STATION")
-
-local depotX = ask("Dock X", 0)
-local depotZ = ask("Dock Z", 0)
-local dockY = ask("Dock Y", 64)
-local depotFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
-
 --------------------------------------------------
 -- GPS
 --------------------------------------------------
@@ -237,9 +229,9 @@ local function dockAndRefill(task)
     print("Returning for supplies...")
 
     moveY(safeY)
-    goTo(depotX, depotZ)
-    moveY(dockY)
-    turnTo(depotFacing)
+    goTo(task.dockX, task.dockZ)
+    moveY(task.dockY)
+    turnTo(task.dockFacing)
 
     -- Blocks are in the chest in front.
     for slot = 1, 15 do
