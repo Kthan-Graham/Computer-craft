@@ -1,7 +1,9 @@
 -- master.lua
--- SPHERE FLEET MASTER (Generalized for shapes)
+-- FLEET MANAGER MASTER
+-- Centralized config, build/mine work queues, drone registry,
+-- and an interactive touchscreen monitor dashboard.
 
-local PROTOCOL = "sphere_fleet_v1"
+local PROTOCOL = "fleet_v2"
 local STATE_FILE = "sphere_fleet_state"
 local LEASE_TIMEOUT = 90
 
@@ -34,6 +36,20 @@ local state = textutils.unserialize(f.readAll())
 f.close()
 
 state.completed = state.completed or {}
+state.mineCompleted = state.mineCompleted or {}
+
+-- Fill in defaults for fields added after this state file was created,
+-- so older saves don't crash; rerun config.lua to set them properly.
+state.quarryX1 = state.quarryX1 or state.cx
+state.quarryY1 = state.quarryY1 or state.cy
+state.quarryZ1 = state.quarryZ1 or state.cz
+state.quarryX2 = state.quarryX2 or (state.cx + 10)
+state.quarryY2 = state.quarryY2 or (state.cy - 10)
+state.quarryZ2 = state.quarryZ2 or (state.cz + 10)
+state.reproX = state.reproX or state.dockX
+state.reproY = state.reproY or state.dockY
+state.reproZ = state.reproZ or state.dockZ
+state.reproFacing = state.reproFacing or state.dockFacing
 
 local function save()
     local f = fs.open(STATE_FILE, "w")
@@ -42,108 +58,169 @@ local function save()
 end
 
 --------------------------------------------------
--- DETERMINE EXTENT
+-- BUILD QUEUE (rows within layers)
 --------------------------------------------------
 
-local minLayer, maxLayer
-local minRow, maxRow
+local buildMinLayer, buildMaxLayer
+local buildMinRow, buildMaxRow
 
 if state.shapeType == "Circle" or state.shapeType == "Oval" then
-    minLayer = 0
-    maxLayer = 0
-    minRow = -state.radiusZ
-    maxRow = state.radiusZ
+    buildMinLayer = 0
+    buildMaxLayer = 0
+    buildMinRow = -state.radiusZ
+    buildMaxRow = state.radiusZ
 else
-    minLayer = 0
-    maxLayer = math.ceil(state.radiusY * 2)
-    minRow = -state.radiusZ
-    maxRow = state.radiusZ
+    buildMinLayer = 0
+    buildMaxLayer = math.ceil(state.radiusY * 2)
+    buildMinRow = -state.radiusZ
+    buildMaxRow = state.radiusZ
 end
 
---------------------------------------------------
--- TASK IDENTIFICATION
---------------------------------------------------
-
-local function taskKey(layer, row)
+local function buildTaskKey(layer, row)
     return layer .. ":" .. row
 end
 
-local function isDone(layer, row)
-    return state.completed[taskKey(layer, row)] == true
+local function buildIsDone(layer, row)
+    return state.completed[buildTaskKey(layer, row)] == true
 end
 
-local currentLayer = minLayer
+local buildCurrentLayer = buildMinLayer
 
-local function advanceLayer()
-    while currentLayer <= maxLayer do
-
+local function advanceBuildLayer()
+    while buildCurrentLayer <= buildMaxLayer do
         local complete = true
 
-        for row = minRow, maxRow do
-            if not isDone(currentLayer, row) then
+        for row = buildMinRow, buildMaxRow do
+            if not buildIsDone(buildCurrentLayer, row) then
                 complete = false
                 break
             end
         end
 
-        if not complete then
-            break
-        end
-
-        currentLayer = currentLayer + 1
+        if not complete then break end
+        buildCurrentLayer = buildCurrentLayer + 1
     end
 end
 
---------------------------------------------------
--- QUEUE
---------------------------------------------------
+local buildPending = {}
+local buildLeased = {}
 
-local pending = {}
-local leased = {}
-local workers = {}
+local function rebuildBuildQueue()
+    buildPending = {}
 
-local function rebuildQueue()
-    pending = {}
+    if buildCurrentLayer > buildMaxLayer then return end
 
-    if currentLayer > maxLayer then return end
-
-    for row = minRow, maxRow do
-        if not isDone(currentLayer, row) then
-            table.insert(pending, {
-                layer = currentLayer,
-                row = row
-            })
+    for row = buildMinRow, buildMaxRow do
+        if not buildIsDone(buildCurrentLayer, row) then
+            table.insert(buildPending, { layer = buildCurrentLayer, row = row })
         end
     end
 end
 
-local function taskIsLeased(layer, row)
-    for _, lease in pairs(leased) do
-        if lease.layer == layer and lease.row == row then
-            return true
-        end
+local function buildTaskIsLeased(layer, row)
+    for _, lease in pairs(buildLeased) do
+        if lease.layer == layer and lease.row == row then return true end
     end
-
     return false
 end
 
-local function getTask()
-    for i, task in ipairs(pending) do
-        if not taskIsLeased(task.layer, task.row) then
-            table.remove(pending, i)
+local function getBuildTask()
+    for i, task in ipairs(buildPending) do
+        if not buildTaskIsLeased(task.layer, task.row) then
+            table.remove(buildPending, i)
             return task
         end
     end
-
     return nil
 end
 
-advanceLayer()
-rebuildQueue()
+advanceBuildLayer()
+rebuildBuildQueue()
+
+--------------------------------------------------
+-- MINE QUEUE (one column per X,Z in the quarry)
+--------------------------------------------------
+
+local mineMinX, mineMaxX = math.min(state.quarryX1, state.quarryX2), math.max(state.quarryX1, state.quarryX2)
+local mineMinZ, mineMaxZ = math.min(state.quarryZ1, state.quarryZ2), math.max(state.quarryZ1, state.quarryZ2)
+local mineTopY, mineBottomY = math.max(state.quarryY1, state.quarryY2), math.min(state.quarryY1, state.quarryY2)
+
+local function mineKey(x, z)
+    return x .. ":" .. z
+end
+
+local function mineIsDone(x, z)
+    return state.mineCompleted[mineKey(x, z)] == true
+end
+
+local minePending = {}
+local mineLeased = {}
+
+local function rebuildMineQueue()
+    minePending = {}
+
+    for x = mineMinX, mineMaxX do
+        for z = mineMinZ, mineMaxZ do
+            if not mineIsDone(x, z) then
+                table.insert(minePending, { x = x, z = z })
+            end
+        end
+    end
+end
+
+local function mineTaskIsLeased(x, z)
+    for _, lease in pairs(mineLeased) do
+        if lease.x == x and lease.z == z then return true end
+    end
+    return false
+end
+
+local function getMineTask()
+    for i, task in ipairs(minePending) do
+        if not mineTaskIsLeased(task.x, task.z) then
+            table.remove(minePending, i)
+            return task
+        end
+    end
+    return nil
+end
+
+rebuildMineQueue()
 save()
 
 --------------------------------------------------
--- MONITOR LOGGING
+-- DRONE REGISTRY
+--------------------------------------------------
+
+local drones = {}
+
+local function ensureDrone(id)
+    if not drones[id] then
+        drones[id] = {
+            role = "BUILD",
+            fuel = "?",
+            x = "?", y = "?", z = "?",
+            action = "Unknown",
+            detail = "",
+            lastSeen = os.clock()
+        }
+    end
+    return drones[id]
+end
+
+--------------------------------------------------
+-- LOG (computer's own terminal)
+--------------------------------------------------
+
+local recentLogs = {}
+
+local function log(text)
+    table.insert(recentLogs, "[" .. os.date("%H:%M:%S") .. "] " .. text)
+    if #recentLogs > 10 then table.remove(recentLogs, 1) end
+end
+
+--------------------------------------------------
+-- MONITOR DASHBOARD
 --------------------------------------------------
 
 local monitor
@@ -157,106 +234,161 @@ end
 
 if monitor then
     monitor.setTextScale(0.5)
-    monitor.clear()
-    monitor.setCursorPos(1, 1)
 end
 
-local function log(text)
+local buttons = {}
+local monitorPage = 1
+
+local function drawButton(x, y, label, action)
+    monitor.setCursorPos(x, y)
+    monitor.write(label)
+    table.insert(buttons, { x1 = x, x2 = x + #label - 1, y = y, action = action })
+end
+
+local function redrawMonitor()
     if not monitor then return end
 
-    local _, h = monitor.getSize()
-    local _, y = monitor.getCursorPos()
+    buttons = {}
+    monitor.clear()
 
-    if y > h then
-        monitor.scroll(1)
-        monitor.setCursorPos(1, h)
-        y = h
+    local w, h = monitor.getSize()
+
+    monitor.setCursorPos(1, 1)
+    monitor.write("FLEET MANAGER - Master " .. os.getComputerID())
+    monitor.setCursorPos(1, 2)
+    monitor.write("Build pending:" .. #buildPending .. " Mine pending:" .. #minePending)
+
+    local ids = {}
+    for id in pairs(drones) do table.insert(ids, id) end
+    table.sort(ids)
+
+    local rowsPerDrone = 4
+    local usableRows = h - 4
+    local perPage = math.max(1, math.floor(usableRows / rowsPerDrone))
+    local totalPages = math.max(1, math.ceil(#ids / perPage))
+
+    if monitorPage > totalPages then monitorPage = totalPages end
+    if monitorPage < 1 then monitorPage = 1 end
+
+    local startIdx = (monitorPage - 1) * perPage + 1
+    local endIdx = math.min(startIdx + perPage - 1, #ids)
+
+    local row = 4
+
+    for i = startIdx, endIdx do
+        local id = ids[i]
+        local d = drones[id]
+
+        monitor.setCursorPos(1, row)
+        monitor.write("Drone " .. id .. "  Fuel:" .. tostring(d.fuel))
+
+        monitor.setCursorPos(1, row + 1)
+        monitor.write((d.role or "IDLE") .. " " .. (d.detail or "") ..
+            " (" .. tostring(d.x) .. "," .. tostring(d.y) .. "," .. tostring(d.z) .. ")")
+
+        drawButton(1, row + 2, "[Build]", { type = "ROLE", droneId = id, role = "BUILD" })
+        drawButton(9, row + 2, "[Mine]", { type = "ROLE", droneId = id, role = "MINE" })
+        drawButton(16, row + 2, "[Reproduce]", { type = "ROLE", droneId = id, role = "REPRODUCE" })
+        drawButton(28, row + 2, "[Idle]", { type = "ROLE", droneId = id, role = "IDLE" })
+
+        row = row + rowsPerDrone
     end
 
-    monitor.write("[" .. os.date("%H:%M:%S") .. "] " .. text)
-    monitor.setCursorPos(1, y + 1)
+    monitor.setCursorPos(1, h)
+    monitor.write("Page " .. monitorPage .. "/" .. totalPages)
+
+    drawButton(w - 9, h, "<Prev", { type = "PAGE", delta = -1 })
+    drawButton(w - 4, h, "Next>", { type = "PAGE", delta = 1 })
+end
+
+local function handleTouch(mx, my)
+    for _, btn in ipairs(buttons) do
+        if my == btn.y and mx >= btn.x1 and mx <= btn.x2 then
+            if btn.action.type == "ROLE" then
+                local id = btn.action.droneId
+                ensureDrone(id).role = btn.action.role
+
+                rednet.send(id, { type = "ROLE", role = btn.action.role }, PROTOCOL)
+                log("Set Drone " .. id .. " role to " .. btn.action.role)
+
+            elseif btn.action.type == "PAGE" then
+                monitorPage = monitorPage + btn.action.delta
+            end
+
+            redrawMonitor()
+            return
+        end
+    end
 end
 
 --------------------------------------------------
--- STATUS
+-- TERMINAL STATUS
 --------------------------------------------------
 
-local function status()
-    local complete = 0
-    local total = (maxLayer - minLayer + 1) * (maxRow - minRow + 1)
-
-    for layer = minLayer, maxLayer do
-        for row = minRow, maxRow do
-            if isDone(layer, row) then
-                complete = complete + 1
-            end
-        end
-    end
-
+local function redrawTerminal()
     term.clear()
     term.setCursorPos(1, 1)
 
     print("================================")
-    print("       SPHERE FLEET MASTER")
+    print("     FLEET MANAGER MASTER")
     print("================================")
-
     print("Master ID: " .. os.getComputerID())
     print("Shape: " .. state.shapeType)
     print("Center: " .. state.cx .. ", " .. state.cy .. ", " .. state.cz)
-    print("Dock: " .. state.dockX .. ", " .. state.dockY .. ", " .. state.dockZ)
-    print("Depo: " .. state.depoX .. ", " .. state.depoY .. ", " .. state.depoZ)
-    print("Current layer: " .. currentLayer)
+    print("Build pending: " .. #buildPending .. "  Mine pending: " .. #minePending)
     print("")
-    print("Completed rows: " .. complete .. "/" .. total)
+    print("-- Drones --")
 
-    local active = 0
+    local ids = {}
+    for id in pairs(drones) do table.insert(ids, id) end
+    table.sort(ids)
 
-    for id, lease in pairs(leased) do
-        active = active + 1
-        print("Worker " .. id ..
-            " | Layer " .. lease.layer ..
-            " | Row " .. lease.row)
+    for _, id in ipairs(ids) do
+        local d = drones[id]
+        print("#" .. id .. " " .. (d.role or "IDLE") ..
+            " fuel:" .. tostring(d.fuel) ..
+            " (" .. tostring(d.x) .. "," .. tostring(d.y) .. "," .. tostring(d.z) .. ") " ..
+            tostring(d.detail))
     end
 
     print("")
-    print("Active workers: " .. active)
-    print("Pending rows: " .. #pending)
+    print("-- Recent Log --")
+    for _, line in ipairs(recentLogs) do
+        print(line)
+    end
 end
 
 --------------------------------------------------
--- MASTER LOOP
+-- MESSAGE HANDLING
 --------------------------------------------------
 
-print("Master ID: " .. os.getComputerID())
-print("Fleet online.")
+local function handleMessage(senderID, msg)
+    local d = ensureDrone(senderID)
+    d.lastSeen = os.clock()
 
-while currentLayer <= maxLayer do
+    if msg.type == "TELEMETRY" then
+        d.fuel = msg.fuel
+        d.x, d.y, d.z = msg.x, msg.y, msg.z
+        d.action = msg.action
+        d.detail = msg.detail
 
-    local sender, msg = rednet.receive(PROTOCOL, 1)
+        if msg.role then d.role = msg.role end
 
-    if sender and type(msg) == "table" then
+    elseif msg.type == "REQUEST" then
+        local role = d.role or "BUILD"
 
-        workers[sender] = workers[sender] or {}
-
-        if msg.type == "REQUEST" then
-
-            local task = getTask()
+        if role == "BUILD" then
+            local task = getBuildTask()
 
             if task then
+                buildLeased[senderID] = { layer = task.layer, row = task.row }
 
-                leased[sender] = {
-                    layer = task.layer,
-                    row = task.row,
-                    lastSeen = os.clock()
-                }
-
-                workers[sender].status = "Working"
-
-                log("Worker " .. sender .. " assigned Layer " ..
+                log("Drone " .. senderID .. " assigned Build Layer " ..
                     task.layer .. " Row " .. task.row)
 
-                rednet.send(sender, {
+                rednet.send(senderID, {
                     type = "TASK",
+                    taskType = "BUILD",
                     layer = task.layer,
                     row = task.row,
                     shapeType = state.shapeType,
@@ -267,116 +399,174 @@ while currentLayer <= maxLayer do
                     radiusY = state.radiusY,
                     radiusZ = state.radiusZ,
                     dockX = state.dockX,
-                    dockZ = state.dockZ,
                     dockY = state.dockY,
+                    dockZ = state.dockZ,
                     dockFacing = state.dockFacing,
                     depoX = state.depoX,
-                    depoZ = state.depoZ,
                     depoY = state.depoY,
+                    depoZ = state.depoZ,
                     depoFacing = state.depoFacing
                 }, PROTOCOL)
-
             else
-
-                local active = next(leased) ~= nil
-
-                if active then
-                    rednet.send(sender, {
-                        type = "WAIT"
-                    }, PROTOCOL)
-                else
-                    advanceLayer()
-                    rebuildQueue()
-
-                    if currentLayer > maxLayer then
-                        break
-                    end
-
-                    rednet.send(sender, {
-                        type = "WAIT"
-                    }, PROTOCOL)
-                end
+                advanceBuildLayer()
+                rebuildBuildQueue()
+                rednet.send(senderID, { type = "WAIT" }, PROTOCOL)
             end
 
-        elseif msg.type == "HEARTBEAT" then
+        elseif role == "MINE" then
+            local task = getMineTask()
 
-            local lease = leased[sender]
+            if task then
+                mineLeased[senderID] = { x = task.x, z = task.z }
 
-            if lease
-                and lease.layer == msg.layer
-                and lease.row == msg.row then
+                log("Drone " .. senderID .. " assigned Mine column " ..
+                    task.x .. "," .. task.z)
 
-                lease.lastSeen = os.clock()
+                rednet.send(senderID, {
+                    type = "TASK",
+                    taskType = "MINE",
+                    x = task.x,
+                    z = task.z,
+                    topY = mineTopY,
+                    bottomY = mineBottomY,
+                    cy = state.cy,
+                    radiusY = state.radiusY,
+                    radiusZ = state.radiusZ,
+                    dockX = state.dockX,
+                    dockY = state.dockY,
+                    dockZ = state.dockZ,
+                    dockFacing = state.dockFacing,
+                    depoX = state.depoX,
+                    depoY = state.depoY,
+                    depoZ = state.depoZ,
+                    depoFacing = state.depoFacing
+                }, PROTOCOL)
+            else
+                rednet.send(senderID, { type = "WAIT" }, PROTOCOL)
             end
 
-        elseif msg.type == "DONE" then
+        elseif role == "REPRODUCE" then
+            log("Drone " .. senderID .. " attempting to reproduce")
 
-            local lease = leased[sender]
+            rednet.send(senderID, {
+                type = "TASK",
+                taskType = "REPRODUCE",
+                reproX = state.reproX,
+                reproY = state.reproY,
+                reproZ = state.reproZ,
+                reproFacing = state.reproFacing,
+                cy = state.cy,
+                radiusY = state.radiusY,
+                radiusZ = state.radiusZ,
+                dockX = state.dockX,
+                dockY = state.dockY,
+                dockZ = state.dockZ
+            }, PROTOCOL)
 
-            if lease
-                and lease.layer == msg.layer
-                and lease.row == msg.row then
+            -- One-shot action; fall back to idle until reassigned.
+            d.role = "IDLE"
 
-                state.completed[
-                    taskKey(msg.layer, msg.row)
-                ] = true
+        else
+            rednet.send(senderID, { type = "WAIT" }, PROTOCOL)
+        end
 
-                leased[sender] = nil
-                workers[sender].status = "Idle"
+    elseif msg.type == "DONE" then
+        if msg.taskType == "BUILD" then
+            local lease = buildLeased[senderID]
 
-                log("Worker " .. sender .. " completed Layer " ..
+            if lease and lease.layer == msg.layer and lease.row == msg.row then
+                state.completed[buildTaskKey(msg.layer, msg.row)] = true
+                buildLeased[senderID] = nil
+
+                log("Drone " .. senderID .. " completed Build Layer " ..
                     msg.layer .. " Row " .. msg.row)
 
                 save()
+                advanceBuildLayer()
+                rebuildBuildQueue()
+            end
 
-                advanceLayer()
+        elseif msg.taskType == "MINE" then
+            local lease = mineLeased[senderID]
 
-                if currentLayer <= maxLayer then
-                    rebuildQueue()
-                end
+            if lease and lease.x == msg.x and lease.z == msg.z then
+                state.mineCompleted[mineKey(msg.x, msg.z)] = true
+                mineLeased[senderID] = nil
+
+                log("Drone " .. senderID .. " finished mining column " ..
+                    msg.x .. "," .. msg.z)
+
+                save()
             end
         end
+
+    elseif msg.type == "REPRODUCE_RESULT" then
+        if msg.success then
+            log("Drone " .. senderID .. " crafted a new turtle near " ..
+                tostring(msg.x) .. "," .. tostring(msg.y) .. "," .. tostring(msg.z) ..
+                " - run worker.lua on it to join the fleet.")
+        else
+            log("Drone " .. senderID .. " reproduction failed: " .. tostring(msg.reason))
+        end
     end
+end
 
-    --------------------------------------------------
-    -- WORKER TIMEOUT / RECOVERY
-    --------------------------------------------------
+--------------------------------------------------
+-- TIMEOUT / RECOVERY
+--------------------------------------------------
 
-    for id, lease in pairs(leased) do
+local function checkTimeouts()
+    for id, lease in pairs(buildLeased) do
+        local d = drones[id]
 
-        if os.clock() - lease.lastSeen > LEASE_TIMEOUT then
-
-            print("Worker " .. id .. " timed out.")
-            log("Worker " .. id .. " timed out, requeuing Layer " ..
+        if not d or os.clock() - d.lastSeen > LEASE_TIMEOUT then
+            log("Drone " .. id .. " timed out, requeuing Build Layer " ..
                 lease.layer .. " Row " .. lease.row)
 
-            table.insert(pending, {
-                layer = lease.layer,
-                row = lease.row
-            })
-
-            leased[id] = nil
-            workers[id].status = "Disconnected"
+            table.insert(buildPending, { layer = lease.layer, row = lease.row })
+            buildLeased[id] = nil
         end
     end
 
-    status()
+    for id, lease in pairs(mineLeased) do
+        local d = drones[id]
+
+        if not d or os.clock() - d.lastSeen > LEASE_TIMEOUT then
+            log("Drone " .. id .. " timed out, requeuing Mine column " ..
+                lease.x .. "," .. lease.z)
+
+            table.insert(minePending, { x = lease.x, z = lease.z })
+            mineLeased[id] = nil
+        end
+    end
 end
 
-rednet.broadcast({
-    type = "FINISHED"
-}, PROTOCOL)
-
-log("Fleet complete! All rows finished.")
-
 --------------------------------------------------
--- COMPLETE
+-- MASTER LOOP
 --------------------------------------------------
 
-save()
+log("Fleet manager online.")
 
-print("")
-print("================================")
-print("       BUILD COMPLETE!")
-print("================================")
-print("Every row has been completed.")
+local timerID = os.startTimer(1)
+
+while true do
+    local event, p1, p2, p3 = os.pullEvent()
+
+    if event == "rednet_message" then
+        local senderID, message, protocol = p1, p2, p3
+
+        if protocol == PROTOCOL and type(message) == "table" then
+            handleMessage(senderID, message)
+        end
+
+    elseif event == "monitor_touch" then
+        local _, mx, my = p1, p2, p3
+        handleTouch(mx, my)
+
+    elseif event == "timer" and p1 == timerID then
+        checkTimeouts()
+        redrawTerminal()
+        redrawMonitor()
+        timerID = os.startTimer(1)
+    end
+end

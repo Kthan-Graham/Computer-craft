@@ -93,6 +93,26 @@ state.depoY = ask("Depo Y", 64)
 state.depoZ = ask("Depo Z", 0)
 state.depoFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
 
+print("")
+print("REPRODUCTION STATION")
+print("(stock its chest's first 9 slots, in order,")
+print(" with one Turtle (Normal) recipe's ingredients)")
+
+state.reproX = ask("Repro X", 0)
+state.reproY = ask("Repro Y", 64)
+state.reproZ = ask("Repro Z", 0)
+state.reproFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
+
+print("")
+print("MINING QUARRY (two opposite corners)")
+
+state.quarryX1 = ask("Corner 1 X", 0)
+state.quarryY1 = ask("Corner 1 Y", 60)
+state.quarryZ1 = ask("Corner 1 Z", 0)
+state.quarryX2 = ask("Corner 2 X", 20)
+state.quarryY2 = ask("Corner 2 Y", 10)
+state.quarryZ2 = ask("Corner 2 Z", 20)
+
 local function save()
     local f = fs.open(STATE_FILE, "w")
     f.write(textutils.serialize(state))
