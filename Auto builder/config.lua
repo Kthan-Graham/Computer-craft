@@ -54,13 +54,15 @@ local state = {
 }
 
 if shapeType == "Circle" then
-    state.radiusX = ask("Radius X", 10)
-    state.radiusZ = ask("Radius Z", 10)
+    local radius = ask("Radius", 10)
+    state.radiusX = radius
+    state.radiusZ = radius
 
 elseif shapeType == "Sphere" then
-    state.radiusX = ask("Radius X", 10)
-    state.radiusY = ask("Radius Y", 10)
-    state.radiusZ = ask("Radius Z", 10)
+    local radius = ask("Radius", 10)
+    state.radiusX = radius
+    state.radiusY = radius
+    state.radiusZ = radius
 
 elseif shapeType == "Oval" then
     state.radiusX = ask("Width Radius X", 15)
