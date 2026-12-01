@@ -112,6 +112,24 @@ local function movementHeartbeat()
 end
 
 --------------------------------------------------
+-- INVENTORY SLOTS
+--------------------------------------------------
+-- Slot 1: coal (fuel) only.
+-- Slots 2-8: building blocks.
+-- Slots 9-16: reserved empty for mined blocks.
+
+local function selectMinedSlot()
+    for slot = 9, 16 do
+        if turtle.getItemCount(slot) == 0 then
+            turtle.select(slot)
+            return true
+        end
+    end
+
+    return false
+end
+
+--------------------------------------------------
 -- NAVIGATION
 --------------------------------------------------
 
@@ -140,6 +158,11 @@ local function turnTo(target)
 end
 
 local function forward()
+    while turtle.detect() do
+        selectMinedSlot()
+        if not turtle.dig() then break end
+    end
+
     if not turtle.forward() then
         error("Blocked moving forward!")
     end
@@ -167,12 +190,22 @@ end
 
 local function moveY(target)
     while y < target do
+        while turtle.detectUp() do
+            selectMinedSlot()
+            if not turtle.digUp() then break end
+        end
+
         if not turtle.up() then error("Blocked above!") end
         y = y + 1
         movementHeartbeat()
     end
 
     while y > target do
+        while turtle.detectDown() do
+            selectMinedSlot()
+            if not turtle.digDown() then break end
+        end
+
         if not turtle.down() then error("Blocked below!") end
         y = y - 1
         movementHeartbeat()
@@ -202,7 +235,7 @@ end
 --------------------------------------------------
 
 local function findBlock()
-    for slot = 1, 15 do
+    for slot = 2, 8 do
         if turtle.getItemCount(slot) > 0 then
             turtle.select(slot)
             return true
@@ -222,7 +255,38 @@ end
 -- CENTRAL SUPPLY STATION
 --------------------------------------------------
 
-local function dockAndRefill(task)
+local function visitDepo(task)
+
+    local hasMined = false
+
+    for slot = 9, 16 do
+        if turtle.getItemCount(slot) > 0 then
+            hasMined = true
+            break
+        end
+    end
+
+    if not hasMined then return end
+
+    local safeY = task.cy + (task.radiusY or task.radiusZ) + 4
+
+    print("Depositing mined blocks...")
+
+    moveY(safeY)
+    goTo(task.depoX, task.depoZ)
+    moveY(task.depoY)
+    turnTo(task.depoFacing)
+
+    for slot = 9, 16 do
+        turtle.select(slot)
+        turtle.drop()
+    end
+
+    backward()
+    moveY(safeY)
+end
+
+local function restockAtDock(task)
 
     local safeY = task.cy + (task.radiusY or task.radiusZ) + 4
 
@@ -233,23 +297,33 @@ local function dockAndRefill(task)
     moveY(task.dockY)
     turnTo(task.dockFacing)
 
-    -- Blocks are in the chest in front.
-    for slot = 1, 15 do
-        turtle.select(slot)
+    -- Coal is in the chest above.
+    turtle.select(1)
+    turtle.suckUp(64)
 
-        while turtle.getItemCount(slot) < 64 do
-            if not turtle.suck() then break end
+    -- Blocks may be in a chest on any side; scan around for them.
+    for i = 1, 4 do
+        for slot = 2, 8 do
+            turtle.select(slot)
+
+            while turtle.getItemCount(slot) < 64 do
+                if not turtle.suck() then break end
+            end
         end
+
+        turtle.turnRight()
+        direction = (direction + 1) % 4
     end
 
-    -- Fuel is in the chest above.
-    turtle.select(16)
-    turtle.suckUp(64)
+    -- Return to the configured facing before leaving.
+    turnTo(task.dockFacing)
 
     if turtle.getFuelLevel() ~= "unlimited" then
 
+        turtle.select(1)
+
         while turtle.getFuelLevel() < 10000
-            and turtle.getItemCount(16) > 0 do
+            and turtle.getItemCount(1) > 0 do
 
             if not turtle.refuel(1) then break end
         end
@@ -268,6 +342,11 @@ local function dockAndRefill(task)
     moveY(safeY)
 
     print("Supplies replenished.")
+end
+
+local function dockAndRefill(task)
+    visitDepo(task)
+    restockAtDock(task)
 end
 
 --------------------------------------------------

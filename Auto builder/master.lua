@@ -143,6 +143,41 @@ rebuildQueue()
 save()
 
 --------------------------------------------------
+-- MONITOR LOGGING
+--------------------------------------------------
+
+local monitor
+
+for _, side in ipairs(peripheral.getNames()) do
+    if peripheral.getType(side) == "monitor" then
+        monitor = peripheral.wrap(side)
+        break
+    end
+end
+
+if monitor then
+    monitor.setTextScale(0.5)
+    monitor.clear()
+    monitor.setCursorPos(1, 1)
+end
+
+local function log(text)
+    if not monitor then return end
+
+    local _, h = monitor.getSize()
+    local _, y = monitor.getCursorPos()
+
+    if y > h then
+        monitor.scroll(1)
+        monitor.setCursorPos(1, h)
+        y = h
+    end
+
+    monitor.write("[" .. os.date("%H:%M:%S") .. "] " .. text)
+    monitor.setCursorPos(1, y + 1)
+end
+
+--------------------------------------------------
 -- STATUS
 --------------------------------------------------
 
@@ -169,6 +204,7 @@ local function status()
     print("Shape: " .. state.shapeType)
     print("Center: " .. state.cx .. ", " .. state.cy .. ", " .. state.cz)
     print("Dock: " .. state.dockX .. ", " .. state.dockY .. ", " .. state.dockZ)
+    print("Depo: " .. state.depoX .. ", " .. state.depoY .. ", " .. state.depoZ)
     print("Current layer: " .. currentLayer)
     print("")
     print("Completed rows: " .. complete .. "/" .. total)
@@ -216,6 +252,9 @@ while currentLayer <= maxLayer do
 
                 workers[sender].status = "Working"
 
+                log("Worker " .. sender .. " assigned Layer " ..
+                    task.layer .. " Row " .. task.row)
+
                 rednet.send(sender, {
                     type = "TASK",
                     layer = task.layer,
@@ -230,7 +269,11 @@ while currentLayer <= maxLayer do
                     dockX = state.dockX,
                     dockZ = state.dockZ,
                     dockY = state.dockY,
-                    dockFacing = state.dockFacing
+                    dockFacing = state.dockFacing,
+                    depoX = state.depoX,
+                    depoZ = state.depoZ,
+                    depoY = state.depoY,
+                    depoFacing = state.depoFacing
                 }, PROTOCOL)
 
             else
@@ -281,6 +324,9 @@ while currentLayer <= maxLayer do
                 leased[sender] = nil
                 workers[sender].status = "Idle"
 
+                log("Worker " .. sender .. " completed Layer " ..
+                    msg.layer .. " Row " .. msg.row)
+
                 save()
 
                 advanceLayer()
@@ -301,6 +347,8 @@ while currentLayer <= maxLayer do
         if os.clock() - lease.lastSeen > LEASE_TIMEOUT then
 
             print("Worker " .. id .. " timed out.")
+            log("Worker " .. id .. " timed out, requeuing Layer " ..
+                lease.layer .. " Row " .. lease.row)
 
             table.insert(pending, {
                 layer = lease.layer,
@@ -318,6 +366,8 @@ end
 rednet.broadcast({
     type = "FINISHED"
 }, PROTOCOL)
+
+log("Fleet complete! All rows finished.")
 
 --------------------------------------------------
 -- COMPLETE

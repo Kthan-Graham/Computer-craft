@@ -85,6 +85,14 @@ state.dockY = ask("Dock Y", 64)
 state.dockZ = ask("Dock Z", 0)
 state.dockFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
 
+print("")
+print("DEPOSIT STATION (for mined blocks)")
+
+state.depoX = ask("Depo X", 0)
+state.depoY = ask("Depo Y", 64)
+state.depoZ = ask("Depo Z", 0)
+state.depoFacing = ask("Facing (0=E 1=S 2=W 3=N)", 0)
+
 local function save()
     local f = fs.open(STATE_FILE, "w")
     f.write(textutils.serialize(state))
